@@ -66,7 +66,16 @@ function startExtension(disk) {
     let icon = null;
 
     const browser = {
-        webRequest: { onHeadersReceived: event('headers') },
+        webRequest: {
+            onHeadersReceived: {
+                // Firefox only delivers the request types a listener asks for, or every type if it names none
+                addListener(listener, filter) {
+                    listeners.headers = (details) => {
+                        if (!filter.types || filter.types.includes(details.type)) return listener(details);
+                    };
+                }
+            }
+        },
         runtime: { onMessage: event('message') },
         tabs: { update: async (id, { url }) => { tabUpdates.push({ id, url }); } },
         browserAction: {
@@ -99,19 +108,25 @@ function startExtension(disk) {
             assert.equal(icon.includes('icon-enabled'), enabled, 'icon and tooltip disagree');
             return enabled;
         },
+        // Where a response of this request type is redirected to, if anywhere
+        async respond(type, url = PAGE, onion = ONION) {
+            const blocking = await listeners.headers({
+                type,
+                url,
+                responseHeaders: [{ name: 'Onion-Location', value: onion }]
+            });
+            return blocking?.redirectUrl ?? null;
+        },
         // Sends a page down both paths now; await the returned function for where each one was redirected
         visit(url = PAGE, onion = ONION) {
             const id = nextTab++;
-            const header = Promise.resolve(listeners.headers({
-                url,
-                responseHeaders: [{ name: 'Onion-Location', value: onion }]
-            }));
+            const header = this.respond('main_frame', url, onion);
             listeners.message({ type: 'ONION_LOCATION_FOUND', onionLocation: onion }, { tab: { id, url } });
             return async () => {
-                const blocking = await header;
+                const redirectUrl = await header;
                 await settle();
                 const update = tabUpdates.find((entry) => entry.id === id);
-                return { header: blocking?.redirectUrl ?? null, message: update?.url ?? null };
+                return { header: redirectUrl, message: update?.url ?? null };
             };
         }
     };
@@ -143,6 +158,17 @@ test('turning it off stops both paths, turning it back on restores both', async 
     assert.equal(extension.displayed(), true);
     assert.deepEqual(await extension.visit()(), REDIRECTED);
 });
+
+for (const type of ['sub_frame', 'image', 'script', 'stylesheet', 'xmlhttprequest', 'object', 'other']) {
+    test(`does not redirect a response of type ${type}`, async () => {
+        const beforeLoad = startExtension(new Disk());
+        assert.equal(await beforeLoad.respond(type), null);
+
+        const extension = await startAndSettle(new Disk());
+        assert.equal(await extension.respond(type), null);
+        assert.equal(await extension.respond('main_frame'), ONION);
+    });
+}
 
 test('the choice survives a browser restart', async () => {
     const disk = new Disk();

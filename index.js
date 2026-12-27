@@ -81,7 +81,8 @@ function tor_redirect(details) {
 
 browser.webRequest.onHeadersReceived.addListener(
     tor_redirect,
-    { urls: ['<all_urls>'] },
+    // Only the page itself: an image, script or frame with the header stays where it is
+    { urls: ['<all_urls>'], types: ['main_frame'] },
     ['blocking', 'responseHeaders']
 );
 
