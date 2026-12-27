@@ -44,8 +44,13 @@ function tor_redirect(details) {
         });
     }
 
-    // TODO: this may throw an error on an invalid URL... should that be caught?
-    var onion_location = new URL(onion_location_header.value);
+    var onion_location;
+    try {
+        onion_location = new URL(onion_location_header.value);
+    } catch (e) {
+        console.log("Invalid Onion-Location uri: not a URL:", onion_location_header.value);
+        return;
+    }
 
     // The Onion-Location value must be a valid URL with http: or https: protocol and a .onion hostname.
     if (onion_location.protocol !== "http:" && onion_location.protocol !== "https:") {

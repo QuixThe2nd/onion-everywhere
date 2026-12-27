@@ -62,6 +62,7 @@ function startExtension(disk) {
     const event = (name) => ({ addListener: (listener) => { listeners[name] = listener; } });
     const tabUpdates = [];
     const errors = [];
+    const logs = [];
     let title = null;
     let icon = null;
 
@@ -92,7 +93,7 @@ function startExtension(disk) {
     vm.runInNewContext(SOURCE, {
         browser,
         URL,
-        console: { log() {}, error: (...args) => { errors.push(args); } }
+        console: { log: (...args) => { logs.push(args.join(' ')); }, error: (...args) => { errors.push(args); } }
     });
     // Firefox only replays startup events to listeners registered synchronously
     assert.deepEqual(Object.keys(listeners).sort(), ['click', 'headers', 'message']);
@@ -100,6 +101,7 @@ function startExtension(disk) {
     let nextTab = 1;
     return {
         errors,
+        logs,
         click: () => listeners.click({}),
         // What the toolbar button shows: true, false, or null while nothing has been shown yet
         displayed() {
@@ -301,5 +303,18 @@ for (const [name, url, onion] of [
 
         const extension = await startAndSettle(new Disk());
         assert.deepEqual(await extension.visit(url, onion)(), NOT_REDIRECTED);
+    });
+}
+
+for (const address of ['', 'not a url', '/page', 'a'.repeat(56) + '.onion', 'https://', 'https://[onion/']) {
+    test(`ignores and logs the invalid address "${address}"`, async () => {
+        const beforeLoad = startExtension(new Disk());
+        assert.deepEqual(await beforeLoad.visit(PAGE, address)(), NOT_REDIRECTED);
+        assert.match(beforeLoad.logs.join('\n'), /Invalid Onion-Location/);
+
+        const extension = await startAndSettle(new Disk());
+        assert.deepEqual(await extension.visit(PAGE, address)(), NOT_REDIRECTED);
+        assert.match(extension.logs.join('\n'), /Invalid Onion-Location/);
+        assert.deepEqual(await extension.visit()(), REDIRECTED);
     });
 }
