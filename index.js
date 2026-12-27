@@ -98,10 +98,14 @@ browser.runtime.onMessage.addListener(function (message, sender, sendResponse) {
             responseHeaders: [{ name: 'Onion-Location', value: message.onionLocation }]
         };
         // tor_redirect returns a promise while the saved choice is loading
-        Promise.resolve(tor_redirect(details)).then(function (redirect) {
-            if (redirect) {
-                browser.tabs.update(sender.tab.id, { url: redirect.redirectUrl });
-            }
+        Promise.resolve(tor_redirect(details)).then(async function (redirect) {
+            if (!redirect) return;
+            // The tab may have moved on to another site or closed in the meantime
+            const tab = await browser.tabs.get(sender.tab.id);
+            if (new URL(tab.url).origin !== new URL(details.url).origin) return;
+            await browser.tabs.update(tab.id, { url: redirect.redirectUrl });
+        }).catch(function (e) {
+            console.log('Could not redirect the tab:', e.message);
         });
     }
 });

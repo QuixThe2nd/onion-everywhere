@@ -61,6 +61,8 @@ function startExtension(disk) {
     const listeners = {};
     const event = (name) => ({ addListener: (listener) => { listeners[name] = listener; } });
     const tabUpdates = [];
+    // The address each open tab shows now
+    const tabs = new Map();
     const errors = [];
     const logs = [];
     let title = null;
@@ -78,7 +80,13 @@ function startExtension(disk) {
             }
         },
         runtime: { onMessage: event('message') },
-        tabs: { update: async (id, { url }) => { tabUpdates.push({ id, url }); } },
+        tabs: {
+            get: async (id) => {
+                if (!tabs.has(id)) throw new Error(`Invalid tab ID: ${id}`);
+                return { id, url: tabs.get(id) };
+            },
+            update: async (id, { url }) => { tabUpdates.push({ id, url }); }
+        },
         browserAction: {
             onClicked: event('click'),
             setIcon: async (details) => { icon = details.path[19]; },
@@ -101,6 +109,7 @@ function startExtension(disk) {
     let nextTab = 1;
     return {
         errors,
+        tabs,
         logs,
         click: () => listeners.click({}),
         // What the toolbar button shows: true, false, or null while nothing has been shown yet
@@ -122,6 +131,7 @@ function startExtension(disk) {
         // Sends a page down both paths now; await the returned function for where each one was redirected
         visit(url = PAGE, onion = ONION) {
             const id = nextTab++;
+            tabs.set(id, url);
             const header = this.respond('main_frame', url, onion);
             listeners.message({ type: 'ONION_LOCATION_FOUND', onionLocation: onion }, { tab: { id, url } });
             return async () => {
@@ -220,6 +230,25 @@ for (const saved of [undefined, true, false]) {
         assert.deepEqual(await outcome(), flipped ? REDIRECTED : NOT_REDIRECTED);
         assert.equal(extension.displayed(), flipped);
         assert.equal((await startAndSettle(disk)).displayed(), flipped);
+    });
+}
+
+for (const [name, change, expected] of [
+    ['is not redirected once it shows another site', (tabs, id) => tabs.set(id, 'https://other.example/'), null],
+    ['is left alone once it is closed', (tabs, id) => tabs.delete(id), null],
+    ['is still redirected when the page only changed its own path', (tabs, id) => tabs.set(id, `${PAGE}#top`), ONION]
+]) {
+    test(`a tab that was waiting for the saved value ${name}`, async () => {
+        const disk = new Disk();
+        const release = disk.holdReads();
+        const extension = startExtension(disk);
+
+        const outcome = extension.visit();
+        const [id] = extension.tabs.keys();
+        change(extension.tabs, id);
+        release();
+
+        assert.equal((await outcome()).message, expected);
     });
 }
 
