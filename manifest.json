@@ -1,19 +1,29 @@
 {
 	"manifest_version": 2,
 	"name": "Onion Everywhere",
-	"version": "1.0",
+	"version": "1.1",
 	"description": "Automatically redirect to onion domain if it's available.",
 	"homepage_url": "https://github.com/QuixThe2nd/onion-everywhere",
 	"browser_specific_settings": {
 		"gecko": {
 			"id": "parsa@yazdani.au",
-			"strict_min_version": "54.0"
+			"strict_min_version": "79.0",
+			"data_collection_permissions": {
+				"required": ["none"]
+			}
 		}
 	},
 	"background": {
 		"scripts": ["index.js"]
 	},
-	"permissions": ["webRequest", "webRequestBlocking", "tabs", "<all_urls>"],
+	"permissions": ["storage", "webRequest", "webRequestBlocking", "tabs", "<all_urls>"],
+	"browser_action": {
+		"default_icon": "icons/icon-48.png",
+		"default_title": "Onion Everywhere"
+	},
+	"icons": {
+		"48": "icons/icon-48.png"
+	},
 	"content_scripts": [
 		{
 			"matches": ["<all_urls>"],

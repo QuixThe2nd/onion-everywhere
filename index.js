@@ -1,6 +1,11 @@
 'use strict';
 
 var browser = typeof browser !== "undefined" ? browser : chrome;
+var enableRedirect = true;
+// Until the saved choice has loaded, enableRedirect is only the default and must not be acted on
+var stateLoaded = false;
+var toggleOnLoad = false;
+var lastSave = Promise.resolve();
 
 function validate_onion_host(hostname) {
     if (!hostname.endsWith("onion")) {
@@ -24,10 +29,20 @@ function validate_onion_host(hostname) {
 }
 
 function tor_redirect(details) {
+    // If disabled, don't care to redirect
+    if (stateLoaded && !enableRedirect) return;
+
     var onion_location_header = details.responseHeaders.find(function (header) {
         return header['name'].toLowerCase() == 'onion-location';
     });
     if (onion_location_header === void 0) return;
+
+    // Hold the page until the saved choice is known
+    if (!stateLoaded) {
+        return stateReady.then(function () {
+            return tor_redirect(details);
+        });
+    }
 
     // TODO: this may throw an error on an invalid URL... should that be caught?
     var onion_location = new URL(onion_location_header.value);
@@ -76,9 +91,73 @@ browser.runtime.onMessage.addListener(function (message, sender, sendResponse) {
             url: sender.tab.url,
             responseHeaders: [{ name: 'Onion-Location', value: message.onionLocation }]
         };
-        const redirect = tor_redirect(details);
-        if (redirect) {
-            browser.tabs.update(sender.tab.id, { url: redirect.redirectUrl });
-        }
+        // tor_redirect returns a promise while the saved choice is loading
+        Promise.resolve(tor_redirect(details)).then(function (redirect) {
+            if (redirect) {
+                browser.tabs.update(sender.tab.id, { url: redirect.redirectUrl });
+            }
+        });
     }
 });
+
+// Make sure correct icon and title (toolbar button tooltip) is shown
+function updateIcon() {
+    browser.browserAction.setIcon({
+        path: enableRedirect ? {
+          19: "icons/icon-enabled-19.png",
+          38: "icons/icon-enabled-38.png"
+        } : {
+          19: "icons/icon-disabled-19.png",
+          38: "icons/icon-disabled-38.png"
+        }
+    });
+    browser.browserAction.setTitle({
+        // Screen readers can see the title
+        title: enableRedirect ? 'Onion Everywhere\n(Enabled - Click to toggle)' : 'Onion Everywhere\n(Disabled - Click to toggle)'
+    });
+}
+
+async function loadState() {
+    try {
+        const saved = await browser.storage.local.get('enableRedirect');
+        // Enabled unless the user turned it off
+        enableRedirect = saved.enableRedirect !== false;
+    } catch (e) {
+        console.error("Could not load the saved choice, redirects are enabled:", e);
+    }
+    stateLoaded = true;
+
+    if (toggleOnLoad) {
+        toggle();
+    } else {
+        updateIcon();
+    }
+}
+
+function saveState() {
+    // One write at a time, so an older write can't finish last and overwrite a newer choice
+    lastSave = lastSave.then(function () {
+        return browser.storage.local.set({ enableRedirect: enableRedirect });
+    }).catch(function (e) {
+        console.error("Could not save the choice:", e);
+    });
+}
+
+function toggle() {
+    enableRedirect = ! enableRedirect;
+    updateIcon();
+    saveState();
+}
+
+// On toolbar button click
+browser.browserAction.onClicked.addListener(function (tab) {
+    if (stateLoaded) {
+        toggle();
+    } else {
+        // Applied to the saved choice as soon as it has loaded
+        toggleOnLoad = ! toggleOnLoad;
+    }
+});
+
+// Show proper icon and title once the saved choice is known
+var stateReady = loadState();
