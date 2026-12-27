@@ -22,6 +22,7 @@ This does *not* provide good privacy guarantees: the normal site is contacted fi
 
 ## You might also like
 
+- [NoJS on Onion](https://addons.mozilla.org/firefox/addon/nojs-on-onion/) ([source](https://github.com/QuixThe2nd/NoJS-on-Onion)): blocks JavaScript on `.onion` sites, except the ones you allow.
 - [I2P Everywhere](https://addons.mozilla.org/firefox/addon/i2p-everywhere/) ([source](https://github.com/QuixThe2nd/I2P-Everywhere)): the same idea for I2P.
 - [Domain Redirector](https://addons.mozilla.org/firefox/addon/domain-redirector/): send any domain to another one with your own rules.
 
