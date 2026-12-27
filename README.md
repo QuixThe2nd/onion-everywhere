@@ -6,6 +6,8 @@ This does *not* provide good privacy guarantees; but instead:
   - Makes hidden services available in your regular browser
   - Doesn't put load on TOR exit nodes when accessing hidden services
 
+Click the toolbar button to turn redirects on or off. Your choice is remembered after a browser restart.
+
 Inspired by https://gitlab.com/sanpi/onion-everywhere
 
 To set up TOR, see https://news.ycombinator.com/item?id=21344692
