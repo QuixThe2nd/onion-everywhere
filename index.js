@@ -8,7 +8,7 @@ var toggleOnLoad = false;
 var lastSave = Promise.resolve();
 
 function validate_onion_host(hostname) {
-    if (!hostname.endsWith("onion")) {
+    if (!hostname.endsWith(".onion")) {
         throw new URIError("not an onion host:" + hostname);
     }
 
@@ -73,7 +73,7 @@ function tor_redirect(details) {
     }
 
     // The webpage defining the Onion-Location header must not be an onion site.
-    if (old_location.hostname.endsWith("onion")) {
+    if (old_location.hostname.endsWith(".onion")) {
         console.log("Ignoring Onion-Location uri: already an onion host:", old_location.hostname);
         return;
     }

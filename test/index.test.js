@@ -295,7 +295,10 @@ for (const [name, url, onion] of [
     ['the page is already an onion site', 'https://' + 'b'.repeat(56) + '.onion/', ONION],
     ['the target is not an onion host', PAGE, 'https://example.org/'],
     ['the onion address has an unknown length', PAGE, 'https://tooshort.onion/'],
-    ['the target is not http(s)', PAGE, 'ftp://' + 'a'.repeat(56) + '.onion/']
+    ['the target is not http(s)', PAGE, 'ftp://' + 'a'.repeat(56) + '.onion/'],
+    // One letter stands where the dot belongs, so what precedes it still has the length of an onion address
+    ['the target only ends in the letters "onion"', PAGE, 'https://' + 'a'.repeat(57) + 'onion/'],
+    ['the target is a subdomain of a host that only ends in "onion"', PAGE, 'https://www.' + 'a'.repeat(17) + 'onion/']
 ]) {
     test(`does not redirect when ${name}`, async () => {
         const beforeLoad = startExtension(new Disk());
@@ -305,6 +308,11 @@ for (const [name, url, onion] of [
         assert.deepEqual(await extension.visit(url, onion)(), NOT_REDIRECTED);
     });
 }
+
+test('redirects a page whose own host only ends in the letters "onion"', async () => {
+    const extension = await startAndSettle(new Disk());
+    assert.deepEqual(await extension.visit('https://redonion/')(), REDIRECTED);
+});
 
 for (const address of ['', 'not a url', '/page', 'a'.repeat(56) + '.onion', 'https://', 'https://[onion/']) {
     test(`ignores and logs the invalid address "${address}"`, async () => {
