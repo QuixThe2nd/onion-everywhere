@@ -8,7 +8,7 @@ var toggleOnLoad = false;
 var lastSave = Promise.resolve();
 
 function validate_onion_host(hostname) {
-    if (!hostname.endsWith("onion")) {
+    if (!hostname.endsWith(".onion")) {
         throw new URIError("not an onion host:" + hostname);
     }
 
@@ -44,8 +44,13 @@ function tor_redirect(details) {
         });
     }
 
-    // TODO: this may throw an error on an invalid URL... should that be caught?
-    var onion_location = new URL(onion_location_header.value);
+    var onion_location;
+    try {
+        onion_location = new URL(onion_location_header.value);
+    } catch (e) {
+        console.log("Invalid Onion-Location uri: not a URL:", onion_location_header.value);
+        return;
+    }
 
     // The Onion-Location value must be a valid URL with http: or https: protocol and a .onion hostname.
     if (onion_location.protocol !== "http:" && onion_location.protocol !== "https:") {
@@ -68,7 +73,7 @@ function tor_redirect(details) {
     }
 
     // The webpage defining the Onion-Location header must not be an onion site.
-    if (old_location.hostname.endsWith("onion")) {
+    if (old_location.hostname.endsWith(".onion")) {
         console.log("Ignoring Onion-Location uri: already an onion host:", old_location.hostname);
         return;
     }
@@ -81,7 +86,8 @@ function tor_redirect(details) {
 
 browser.webRequest.onHeadersReceived.addListener(
     tor_redirect,
-    { urls: ['<all_urls>'] },
+    // Only the page itself: an image, script or frame with the header stays where it is
+    { urls: ['<all_urls>'], types: ['main_frame'] },
     ['blocking', 'responseHeaders']
 );
 
@@ -92,10 +98,14 @@ browser.runtime.onMessage.addListener(function (message, sender, sendResponse) {
             responseHeaders: [{ name: 'Onion-Location', value: message.onionLocation }]
         };
         // tor_redirect returns a promise while the saved choice is loading
-        Promise.resolve(tor_redirect(details)).then(function (redirect) {
-            if (redirect) {
-                browser.tabs.update(sender.tab.id, { url: redirect.redirectUrl });
-            }
+        Promise.resolve(tor_redirect(details)).then(async function (redirect) {
+            if (!redirect) return;
+            // The tab may have moved on to another site or closed in the meantime
+            const tab = await browser.tabs.get(sender.tab.id);
+            if (new URL(tab.url).origin !== new URL(details.url).origin) return;
+            await browser.tabs.update(tab.id, { url: redirect.redirectUrl });
+        }).catch(function (e) {
+            console.log('Could not redirect the tab:', e.message);
         });
     }
 });

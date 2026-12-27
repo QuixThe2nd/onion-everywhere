@@ -1,7 +1,7 @@
 {
 	"manifest_version": 2,
 	"name": "Onion Everywhere",
-	"version": "1.1",
+	"version": "1.1.1",
 	"description": "Automatically redirect to onion domain if it's available.",
 	"homepage_url": "https://github.com/QuixThe2nd/onion-everywhere",
 	"browser_specific_settings": {

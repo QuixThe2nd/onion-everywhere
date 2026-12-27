@@ -61,14 +61,32 @@ function startExtension(disk) {
     const listeners = {};
     const event = (name) => ({ addListener: (listener) => { listeners[name] = listener; } });
     const tabUpdates = [];
+    // The address each open tab shows now
+    const tabs = new Map();
     const errors = [];
+    const logs = [];
     let title = null;
     let icon = null;
 
     const browser = {
-        webRequest: { onHeadersReceived: event('headers') },
+        webRequest: {
+            onHeadersReceived: {
+                // Firefox only delivers the request types a listener asks for, or every type if it names none
+                addListener(listener, filter) {
+                    listeners.headers = (details) => {
+                        if (!filter.types || filter.types.includes(details.type)) return listener(details);
+                    };
+                }
+            }
+        },
         runtime: { onMessage: event('message') },
-        tabs: { update: async (id, { url }) => { tabUpdates.push({ id, url }); } },
+        tabs: {
+            get: async (id) => {
+                if (!tabs.has(id)) throw new Error(`Invalid tab ID: ${id}`);
+                return { id, url: tabs.get(id) };
+            },
+            update: async (id, { url }) => { tabUpdates.push({ id, url }); }
+        },
         browserAction: {
             onClicked: event('click'),
             setIcon: async (details) => { icon = details.path[19]; },
@@ -83,7 +101,7 @@ function startExtension(disk) {
     vm.runInNewContext(SOURCE, {
         browser,
         URL,
-        console: { log() {}, error: (...args) => { errors.push(args); } }
+        console: { log: (...args) => { logs.push(args.join(' ')); }, error: (...args) => { errors.push(args); } }
     });
     // Firefox only replays startup events to listeners registered synchronously
     assert.deepEqual(Object.keys(listeners).sort(), ['click', 'headers', 'message']);
@@ -91,6 +109,8 @@ function startExtension(disk) {
     let nextTab = 1;
     return {
         errors,
+        tabs,
+        logs,
         click: () => listeners.click({}),
         // What the toolbar button shows: true, false, or null while nothing has been shown yet
         displayed() {
@@ -99,19 +119,26 @@ function startExtension(disk) {
             assert.equal(icon.includes('icon-enabled'), enabled, 'icon and tooltip disagree');
             return enabled;
         },
+        // Where a response of this request type is redirected to, if anywhere
+        async respond(type, url = PAGE, onion = ONION) {
+            const blocking = await listeners.headers({
+                type,
+                url,
+                responseHeaders: [{ name: 'Onion-Location', value: onion }]
+            });
+            return blocking?.redirectUrl ?? null;
+        },
         // Sends a page down both paths now; await the returned function for where each one was redirected
         visit(url = PAGE, onion = ONION) {
             const id = nextTab++;
-            const header = Promise.resolve(listeners.headers({
-                url,
-                responseHeaders: [{ name: 'Onion-Location', value: onion }]
-            }));
+            tabs.set(id, url);
+            const header = this.respond('main_frame', url, onion);
             listeners.message({ type: 'ONION_LOCATION_FOUND', onionLocation: onion }, { tab: { id, url } });
             return async () => {
-                const blocking = await header;
+                const redirectUrl = await header;
                 await settle();
                 const update = tabUpdates.find((entry) => entry.id === id);
-                return { header: blocking?.redirectUrl ?? null, message: update?.url ?? null };
+                return { header: redirectUrl, message: update?.url ?? null };
             };
         }
     };
@@ -143,6 +170,17 @@ test('turning it off stops both paths, turning it back on restores both', async 
     assert.equal(extension.displayed(), true);
     assert.deepEqual(await extension.visit()(), REDIRECTED);
 });
+
+for (const type of ['sub_frame', 'image', 'script', 'stylesheet', 'xmlhttprequest', 'object', 'other']) {
+    test(`does not redirect a response of type ${type}`, async () => {
+        const beforeLoad = startExtension(new Disk());
+        assert.equal(await beforeLoad.respond(type), null);
+
+        const extension = await startAndSettle(new Disk());
+        assert.equal(await extension.respond(type), null);
+        assert.equal(await extension.respond('main_frame'), ONION);
+    });
+}
 
 test('the choice survives a browser restart', async () => {
     const disk = new Disk();
@@ -192,6 +230,25 @@ for (const saved of [undefined, true, false]) {
         assert.deepEqual(await outcome(), flipped ? REDIRECTED : NOT_REDIRECTED);
         assert.equal(extension.displayed(), flipped);
         assert.equal((await startAndSettle(disk)).displayed(), flipped);
+    });
+}
+
+for (const [name, change, expected] of [
+    ['is not redirected once it shows another site', (tabs, id) => tabs.set(id, 'https://other.example/'), null],
+    ['is left alone once it is closed', (tabs, id) => tabs.delete(id), null],
+    ['is still redirected when the page only changed its own path', (tabs, id) => tabs.set(id, `${PAGE}#top`), ONION]
+]) {
+    test(`a tab that was waiting for the saved value ${name}`, async () => {
+        const disk = new Disk();
+        const release = disk.holdReads();
+        const extension = startExtension(disk);
+
+        const outcome = extension.visit();
+        const [id] = extension.tabs.keys();
+        change(extension.tabs, id);
+        release();
+
+        assert.equal((await outcome()).message, expected);
     });
 }
 
@@ -267,7 +324,10 @@ for (const [name, url, onion] of [
     ['the page is already an onion site', 'https://' + 'b'.repeat(56) + '.onion/', ONION],
     ['the target is not an onion host', PAGE, 'https://example.org/'],
     ['the onion address has an unknown length', PAGE, 'https://tooshort.onion/'],
-    ['the target is not http(s)', PAGE, 'ftp://' + 'a'.repeat(56) + '.onion/']
+    ['the target is not http(s)', PAGE, 'ftp://' + 'a'.repeat(56) + '.onion/'],
+    // One letter stands where the dot belongs, so what precedes it still has the length of an onion address
+    ['the target only ends in the letters "onion"', PAGE, 'https://' + 'a'.repeat(57) + 'onion/'],
+    ['the target is a subdomain of a host that only ends in "onion"', PAGE, 'https://www.' + 'a'.repeat(17) + 'onion/']
 ]) {
     test(`does not redirect when ${name}`, async () => {
         const beforeLoad = startExtension(new Disk());
@@ -275,5 +335,23 @@ for (const [name, url, onion] of [
 
         const extension = await startAndSettle(new Disk());
         assert.deepEqual(await extension.visit(url, onion)(), NOT_REDIRECTED);
+    });
+}
+
+test('redirects a page whose own host only ends in the letters "onion"', async () => {
+    const extension = await startAndSettle(new Disk());
+    assert.deepEqual(await extension.visit('https://redonion/')(), REDIRECTED);
+});
+
+for (const address of ['', 'not a url', '/page', 'a'.repeat(56) + '.onion', 'https://', 'https://[onion/']) {
+    test(`ignores and logs the invalid address "${address}"`, async () => {
+        const beforeLoad = startExtension(new Disk());
+        assert.deepEqual(await beforeLoad.visit(PAGE, address)(), NOT_REDIRECTED);
+        assert.match(beforeLoad.logs.join('\n'), /Invalid Onion-Location/);
+
+        const extension = await startAndSettle(new Disk());
+        assert.deepEqual(await extension.visit(PAGE, address)(), NOT_REDIRECTED);
+        assert.match(extension.logs.join('\n'), /Invalid Onion-Location/);
+        assert.deepEqual(await extension.visit()(), REDIRECTED);
     });
 }
